@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>استلام النقدي</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"Segoe UI",Tahoma,sans-serif;background:#f3f5f4;color:#16211d;font-size:16px}
+header{background:#0f5c46;color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+header b{font-size:18px}
+header button{color:#0f5c46}
+main{max-width:720px;margin:auto;padding:12px 16px 60px}
+.card{background:#fff;border:1px solid #dde4e1;border-radius:12px;padding:12px;margin-bottom:12px}
+select{width:100%;font:inherit;padding:10px;border-radius:8px;border:1px solid #c5d0cb;background:#fff}
+input,button{font:inherit;border-radius:8px;border:1px solid #c5d0cb;padding:10px;background:#fff;color:inherit}
+input{width:100%}
+button{cursor:pointer}
+.primary{background:#0f5c46;color:#fff;border-color:#0f5c46}
+.danger{color:#a32020}
+label{display:block;margin:8px 0 4px;font-size:14px;color:#52615b}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.item{border-top:1px solid #e7ecea;padding:10px 0}
+.item input{width:130px}
+.total{font-size:30px;font-weight:700}
+.muted{color:#6b7a74;font-size:14px}
+.warn{color:#a35c00}
+nav{display:flex;gap:6px;margin-bottom:12px}
+nav button{flex:1}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:6px 4px;border-bottom:1px solid #e7ecea;text-align:right}
+.demo{background:#fff3cd;padding:8px 16px;font-size:14px;text-align:center}
+@media print{header,nav,.demo,.noprint{display:none!important}body{background:#fff}.card{border:0}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+/* ====== الصق إعدادات Firebase هنا (شوف ملف التعليمات) ====== */
+const firebaseConfig = {
+  apiKey: "AIzaSyD18Ht0l0VZi4J5VO4Gjd18ks7LiFqHoY4",
+  authDomain: "cash-4b760.firebaseapp.com",
+  projectId: "cash-4b760",
+  appId: "1:746805724449:web:bf44cdb13433e806456a60"
+};
+/* ========================================================= */
+
+const DEMO = !firebaseConfig.apiKey;
+const $ = s => document.querySelector(s);
+const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const today = () => new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Amman"}).format(new Date());
+const money = f => (f/1000).toFixed(3)+" د.أ";
+const latin = s => String(s).replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/[٫,]/g,".").trim();
+const toFils = s => { const t=latin(s); return /^\d+(\.\d{1,3})?$/.test(t) ? Math.round(Number(t)*1000) : NaN; };
+const sum = (a,k) => a.reduce((t,x)=>t+(x[k]||0),0);
+const BOSS = "محمود كوكاز";
+const ROLES = {rep:"مندوب",cashier:"أمين الصندوق",admin:"المدير المالي"};
+const STATUS = {pending:"مع المندوب",received:"استلمه أمين الصندوق",confirmed:"تأكيد نهائي ✅"};
+const email = u => u.trim().toLowerCase()+"@cash.local";
+
+/* ---------- طبقة البيانات ---------- */
+let store;
+if (DEMO) {
+  const read = () => { try{return JSON.parse(localStorage.getItem("cashDemo"))||{p:[],u:[]}}catch{return {p:[],u:[]}} };
+  let mem = read(); const subs = new Set();
+  const save = () => { try{localStorage.setItem("cashDemo",JSON.stringify(mem))}catch{} subs.forEach(f=>f()); };
+  addEventListener("storage",()=>{mem=read();subs.forEach(f=>f())});
+  const sub = f => { subs.add(f); f(); return ()=>subs.delete(f); };
+  store = {
+    watch:(where,cb)=>sub(()=>cb(mem.p.filter(p=>Object.entries(where).every(([k,v])=>p[k]===v)))),
+    add:async d=>{mem.p.push({...d,id:crypto.randomUUID()});save()},
+    updateMany:async list=>{list.forEach(([id,d])=>Object.assign(mem.p.find(p=>p.id===id)||{},d));save()},
+    remove:async id=>{mem.p=mem.p.filter(p=>p.id!==id);save()},
+    watchReps:cb=>sub(()=>cb(mem.u)),
+    addRep:async(name,user,pass,role)=>{mem.u.push({id:user.trim().toLowerCase(),name,username:user.trim(),role,active:true});save()},
+    setActive:async(id,active)=>{mem.u.find(u=>u.id===id).active=active;save()}
+  };
+} else {
+  const V="https://www.gstatic.com/firebasejs/10.12.2/";
+  const [A,au,fs] = await Promise.all([import(V+"firebase-app.js"),import(V+"firebase-auth.js"),import(V+"firebase-firestore.js")]);
+  const app=A.initializeApp(firebaseConfig), auth=au.getAuth(app), db=fs.getFirestore(app);
+  const fail = e => alert("تعذّر تحميل البيانات: "+e.code);
+  const q = (c,w) => fs.query(fs.collection(db,c),...Object.entries(w).map(([k,v])=>fs.where(k,"==",v)));
+  const watch = (c,w,cb) => fs.onSnapshot(q(c,w),{includeMetadataChanges:true},s=>cb(s.docs.map(d=>({...d.data(),id:d.id,unsent:d.metadata.hasPendingWrites}))),fail);
+  store = {
+    watch:(w,cb)=>watch("payments",w,cb),
+    add:d=>fs.addDoc(fs.collection(db,"payments"),d),
+    updateMany:list=>{const b=fs.writeBatch(db);list.forEach(([id,d])=>b.update(fs.doc(db,"payments",id),d));return b.commit()},
+    remove:id=>fs.deleteDoc(fs.doc(db,"payments",id)),
+    watchReps:cb=>watch("users",{},u=>cb(u.filter(x=>x.role!=="admin"))),
+    addRep:async(name,user,pass,role)=>{
+      const second=A.initializeApp(firebaseConfig,"tmp"+Date.now()), a2=au.getAuth(second);
+      try{
+        await au.setPersistence(a2,au.inMemoryPersistence);
+        const c=await au.createUserWithEmailAndPassword(a2,email(user),pass);
+        await fs.setDoc(fs.doc(db,"users",c.user.uid),{name,username:user.trim(),role,active:true});
+      } finally { await A.deleteApp(second); }
+    },
+    setActive:(id,active)=>fs.updateDoc(fs.doc(db,"users",id),{active}),
+    login:(u,p)=>au.signInWithEmailAndPassword(auth,email(u),p),
+    logout:()=>au.signOut(auth),
+    onUser:cb=>au.onAuthStateChanged(auth,async x=>{
+      if(!x) return cb(null);
+      try{
+        const s=await fs.getDoc(fs.doc(db,"users",x.uid));
+        if(!s.exists()||s.data().active===false){alert("هذا الحساب غير مفعّل");return au.signOut(auth)}
+        cb({id:x.uid,...s.data()});
+      }catch(e){alert("تعذّر الدخول: "+e.code);au.signOut(auth)}
+    })
+  };
+}
+
+/* ---------- الواجهة ---------- */
+let me=null, unsubs=[], tab="pending", day=today(), data={pending:[],waiting:[],day:[],reps:[]}, drafts={};
+const stop=()=>{unsubs.forEach(f=>f());unsubs=[]};
+const run=async p=>{try{await p}catch(e){alert("لم تتم العملية: "+(e.code||e.message))}};
+
+function start(user){
+  stop(); me=user; tab=user?.role==="admin"?"confirm":"pending"; day=today(); data={pending:[],waiting:[],day:[],reps:[]}; drafts={};
+  if(!me) return loginView();
+  shell(); listen();
+}
+function listen(){
+  stop();
+  const mine = me.role==="rep" ? {repId:me.id} : {};
+  unsubs.push(store.watch({...mine,status:"pending"},r=>{data.pending=r;draw()}));
+  unsubs.push(store.watch({...mine,status:"received"},r=>{data.waiting=r;draw()}));
+  unsubs.push(store.watch({...mine,[me.role==="rep"?"date":"receivedDate"]:day},r=>{data.day=r;draw()}));
+  if(me.role==="admin") unsubs.push(store.watchReps(r=>{data.reps=r;draw()}));
+}
+function header(){
+  return `<header><b>${esc(me.name)} — ${ROLES[me.role]}</b><button id="out">خروج</button></header>`;
+}
+function shell(){
+  const banner = DEMO?`<div class="demo">وضع التجربة: البيانات محفوظة على هذا الجهاز فقط</div>`:"";
+  let body;
+  if(me.role==="rep"){
+    body=`<form class="card" id="new">
+      <label>اسم العميل</label><input name="customer" required maxlength="80" autocomplete="off">
+      <label>المبلغ المحصّل (د.أ)</label><input name="amount" required inputmode="decimal" autocomplete="off">
+      <label>ملاحظة (اختياري)</label><input name="note" maxlength="200">
+      <p><button class="primary" style="width:100%">ترحيل الدفعة</button></p></form>
+      <div class="card"><label>عرض دفعات يوم</label><input type="date" id="day" value="${day}"></div>
+      <div id="list"></div>`;
+  } else {
+    const boss=me.role==="admin";
+    body=`<nav>${boss?'<button data-tab="confirm">للتأكيد النهائي</button>':""}<button data-tab="pending">${boss?"لم يُستلم":"بانتظار الاستلام"}</button><button data-tab="log">السجل</button>${boss?'<button data-tab="reps">المستخدمين</button>':""}</nav>
+      <div id="tools"></div><div id="list"></div>`;
+  }
+  $("#app").innerHTML=banner+header()+`<main>${body}</main>`;
+  tools(); draw();
+}
+function tools(){
+  const t=$("#tools"); if(!t) return;
+  if(tab==="log") t.innerHTML=`<div class="card noprint"><label>التاريخ</label><input type="date" id="day" value="${day}">
+    <p class="row"><button id="csv">تنزيل Excel (CSV)</button><button id="print">طباعة</button></p></div>`;
+  else if(tab==="reps") t.innerHTML=`<form class="card" id="addrep">
+    <label>الوظيفة</label><select name="role"><option value="rep">مندوب</option><option value="cashier">أمين الصندوق</option></select>
+    <label>الاسم</label><input name="name" required>
+    <label>اسم المستخدم (أحرف إنجليزية أو أرقام)</label><input name="user" required pattern="[A-Za-z0-9._\\-]+" autocomplete="off" dir="ltr">
+    <label>كلمة السر (6 خانات على الأقل)</label><input name="pass" required minlength="6" autocomplete="off" dir="ltr">
+    <p><button class="primary" style="width:100%">إضافة</button></p></form>`;
+  else t.innerHTML="";
+}
+const unsent = p => p.unsent?` <span class="warn">(بانتظار الإنترنت)</span>`:"";
+function group(rows,key){const m=new Map();rows.forEach(r=>{const k=r[key];(m.get(k)||m.set(k,[]).get(k)).push(r)});return [...m]}
+
+function draw(){
+  const box=$("#list"); if(!box) return;
+  const focus=document.activeElement?.dataset?.draft, caret=document.activeElement?.selectionStart;
+  box.innerHTML = me.role==="rep"?repList():tab==="confirm"?confirmList():tab==="pending"?pendingList():tab==="log"?logList():repsList();
+  document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("primary",b.dataset.tab===tab));
+  if(focus){const i=box.querySelector(`[data-draft="${focus}"]`);if(i){i.focus();i.setSelectionRange(caret,caret)}}
+}
+function repList(){
+  const line=p=>`<div class="item row"><div><b>${esc(p.customer)}</b>${unsent(p)}<div class="muted">${p.date} ${esc(p.note)}</div><div class="muted">${STATUS[p.status]}</div></div>
+    <div>${money(p.status==="pending"?p.amount:p.received)} ${p.status==="pending"?`<button class="danger" data-del="${p.id}">حذف</button>`:""}</div></div>`;
+  return `<div class="card"><div class="muted">كل ما لم يُستلم بعد</div><div class="total">${money(sum(data.pending,"amount"))}</div></div>
+    <div class="card"><div class="row"><b>دفعات ${day}</b><b>${money(sum(data.day,"amount"))}</b></div>${data.day.map(line).join("")||'<div class="muted">لا توجد دفعات بهذا اليوم</div>'}</div>
+    ${data.pending.some(p=>p.date!==day)?`<div class="card"><b>لم تُستلم من أيام أخرى</b>${data.pending.filter(p=>p.date!==day).map(line).join("")}</div>`:""}`;
+}
+function confirmList(){
+  const rows=data.waiting;
+  if(!rows.length) return `<div class="card muted">لا توجد دفعات بانتظار تأكيدك</div>`;
+  return `<div class="card"><div class="muted">استلمه أمين الصندوق وبانتظار تأكيدك</div><div class="total">${money(sum(rows,"received"))}</div>
+    <p><button class="primary" style="width:100%" data-confirm="all">تأكيد نهائي للكل</button></p></div>`+
+  group(rows,"repId").map(([,r])=>`<div class="card"><div class="row"><b>${esc(r[0].repName)}</b><b>${money(sum(r,"received"))}</b></div>
+    ${r.map(p=>`<div class="item"><div class="row"><b>${esc(p.customer)}</b><b>${money(p.received)}</b></div>
+      <div class="muted">رحّل ${money(p.amount)} بتاريخ ${p.date} · استلمه ${esc(p.cashierName)} بتاريخ ${p.receivedDate} ${esc(p.note)}</div>
+      ${p.received!==p.amount?`<div class="warn">${p.received<p.amount?"نقص":"زيادة"} ${money(Math.abs(p.received-p.amount))}</div>`:""}
+      <div class="row"><button class="danger" data-undo="${p.id}">إرجاع لأمين الصندوق</button><button class="primary" data-confirm="${p.id}">تأكيد نهائي</button></div></div>`).join("")}</div>`).join("");
+}
+const draftOf = p => { const d=drafts[p.id]; return d&&d.base===p.amount ? d.text : (p.amount/1000).toFixed(3); };
+function pendingList(){
+  if(!data.pending.length) return `<div class="card muted">لا توجد دفعات بانتظار الاستلام</div>`;
+  return `<div class="card"><div class="muted">مجموع كل الدفعات المعلّقة</div><div class="total">${money(sum(data.pending,"amount"))}</div></div>`+
+  group(data.pending,"repId").map(([rid,rows])=>`<div class="card"><div class="row"><b>${esc(rows[0].repName)}</b><b>${money(sum(rows,"amount"))}</b></div>
+    ${rows.map(p=>`<div class="item"><div class="row"><b>${esc(p.customer)}</b><span class="muted">${p.date} · رحّل ${money(p.amount)}</span></div>
+      <div class="muted">${esc(p.note)}</div>
+      ${me.role==="cashier"?`<div class="row"><span>المستلم: <input inputmode="decimal" data-draft="${p.id}" value="${esc(draftOf(p))}"></span>
+      <button class="primary" data-get="${p.id}">تم الاستلام</button></div>`:""}</div>`).join("")}
+    ${me.role==="cashier"?`<p><button style="width:100%" data-all="${esc(rid)}">استلام كل دفعات ${esc(rows[0].repName)}</button></p>`:""}</div>`).join("");
+}
+function logList(){
+  const rows=data.day.filter(p=>p.status!=="pending");
+  const final=sum(rows.filter(p=>p.status==="confirmed"),"received");
+  const got=sum(rows,"received"), diff=got-sum(rows,"amount");
+  if(!rows.length) return `<div class="card muted">لا يوجد استلام بتاريخ ${day}</div>`;
+  const table=(title,key)=>`<div class="card"><b>${title}</b><table>${group(rows,key).map(([,r])=>`<tr><td>${esc(r[0][key==="repId"?"repName":key])}</td><td>${money(sum(r,"received"))}</td></tr>`).join("")}</table></div>`;
+  return `<div class="card"><div class="muted">المجموع المستلم بتاريخ ${day}</div><div class="total">${money(got)}</div>
+    <div class="muted">المؤكد نهائياً: ${money(final)} · بانتظار التأكيد: ${money(got-final)}</div>
+    ${diff?`<div class="warn">${diff<0?"نقص":"زيادة"} عن المرحّل: ${money(Math.abs(diff))}</div>`:""}</div>
+    ${table("حسب العميل","customer")}${table("حسب المندوب","repId")}
+    <div class="card"><b>التفاصيل</b>${rows.map(p=>`<div class="item"><div class="row"><b>${esc(p.customer)}</b><b>${money(p.received)}</b></div>
+      <div class="row muted"><span>${esc(p.repName)} · رحّل ${money(p.amount)} بتاريخ ${p.date} ${esc(p.note)}</span>
+      ${p.status==="received"?`<button class="noprint danger" data-undo="${p.id}">إلغاء الاستلام</button>`:me.role==="admin"?`<button class="noprint danger" data-unconfirm="${p.id}">إلغاء التأكيد</button>`:""}</div>
+      <div class="muted">أمين الصندوق: ${esc(p.cashierName)} · ${STATUS[p.status]}${p.status==="confirmed"?" بتاريخ "+p.confirmedDate:""}</div></div>`).join("")}</div>`;
+}
+function repsList(){
+  return `<div class="card">${data.reps.map(u=>`<div class="item row"><span><b>${esc(u.name)}</b> <span class="muted">${ROLES[u.role]} · ${esc(u.username)}${u.active?"":" · موقوف"}</span></span>
+    <button data-active="${esc(u.id)}">${u.active?"إيقاف":"تفعيل"}</button></div>`).join("")||'<div class="muted">لم تضف مستخدمين بعد</div>'}</div>`;
+}
+function receive(rows){
+  const list=[];
+  for(const p of rows){
+    const f=toFils(draftOf(p));
+    if(Number.isNaN(f)) return alert("المبلغ غير صحيح للعميل: "+p.customer);
+    list.push([p.id,{status:"received",received:f,receivedDate:today(),cashierName:me.name}]);
+  }
+  const total=list.reduce((t,[,d])=>t+d.received,0);
+  if(confirm(`تأكيد استلام ${money(total)} (${list.length} دفعة)؟`)) run(store.updateMany(list));
+}
+function csv(){
+  const cell=v=>{v=String(v??"");if(/^[=+\-@]/.test(v))v="'"+v;return `"${v.replace(/"/g,'""')}"`};
+  const rows=data.day.filter(p=>p.status!=="pending");
+  const out=[["تاريخ الاستلام","المندوب","العميل","المرحّل","المستلم","تاريخ الترحيل","ملاحظة","أمين الصندوق","الحالة","تاريخ التأكيد"],
+    ...rows.map(p=>[p.receivedDate,p.repName,p.customer,(p.amount/1000).toFixed(3),(p.received/1000).toFixed(3),p.date,p.note,p.cashierName,STATUS[p.status],p.confirmedDate])];
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob(["\ufeff"+out.map(r=>r.map(cell).join(",")).join("\n")],{type:"text/csv"}));
+  a.download=`استلام-${day}.csv`; a.click();
+}
+function loginView(){
+  if(DEMO){
+    $("#app").innerHTML=`<div class="demo">وضع التجربة: البيانات على هذا الجهاز فقط</div><main><div class="card"><h2>ادخل للتجربة</h2>
+      <p><button class="primary" style="width:100%" data-demo="admin">${BOSS} — المدير المالي</button></p><div id="who"></div></div></main>`;
+    unsubs.push(store.watchReps(r=>{data.reps=r;$("#who").innerHTML=r.filter(u=>u.active).map(u=>`<p><button style="width:100%" data-demo="${esc(u.id)}">${ROLES[u.role]}: ${esc(u.name)}</button></p>`).join("")||'<div class="muted">أضف أمين الصندوق والمندوبين من شاشة المدير المالي أولاً</div>'}));
+  } else {
+    $("#app").innerHTML=`<main><form class="card" id="login"><h2>استلام النقدي</h2>
+      <label>اسم المستخدم</label><input name="user" required dir="ltr">
+      <label>كلمة السر</label><input name="pass" type="password" required dir="ltr">
+      <p><button class="primary" style="width:100%">دخول</button></p></form></main>`;
+  }
+}
+addEventListener("click",e=>{
+  const b=e.target.closest("button"); if(!b) return;
+  const d=b.dataset;
+  if(b.id==="out") return DEMO?start(null):run(store.logout());
+  if(d.demo) return start(d.demo==="admin"?{id:"admin",name:BOSS,role:"admin"}:data.reps.find(u=>u.id===d.demo));
+  if(d.tab){tab=d.tab;tools();return draw()}
+  if(d.get) return receive(data.pending.filter(p=>p.id===d.get));
+  if(d.all) return receive(data.pending.filter(p=>p.repId===d.all));
+  if(d.del && confirm("حذف الدفعة؟")) return run(store.remove(d.del));
+  if(d.undo && confirm("إرجاع الدفعة إلى بانتظار الاستلام؟")) return run(store.updateMany([[d.undo,{status:"pending",received:0,receivedDate:"",cashierName:""}]]));
+  if(d.unconfirm && confirm("إلغاء التأكيد النهائي؟")) return run(store.updateMany([[d.unconfirm,{status:"received",confirmedDate:""}]]));
+  if(d.confirm){
+    const rows=data.waiting.filter(p=>d.confirm==="all"||p.id===d.confirm);
+    if(confirm(`تأكيد نهائي بمبلغ ${money(sum(rows,"received"))} (${rows.length} دفعة)؟`)) run(store.updateMany(rows.map(p=>[p.id,{status:"confirmed",confirmedDate:today()}])));
+    return;
+  }
+  if(d.active){const u=data.reps.find(x=>x.id===d.active);return run(store.setActive(u.id,!u.active))}
+  if(b.id==="csv") return csv();
+  if(b.id==="print") return print();
+});
+addEventListener("input",e=>{
+  const id=e.target.dataset.draft; if(!id) return;
+  drafts[id]={text:e.target.value,base:data.pending.find(p=>p.id===id).amount};
+});
+addEventListener("change",e=>{ if(e.target.id==="day"&&e.target.value){day=e.target.value;data.day=[];listen();draw()} });
+addEventListener("submit",e=>{
+  e.preventDefault(); const f=e.target, v=Object.fromEntries(new FormData(f));
+  if(f.id==="login") return run(store.login(v.user,v.pass));
+  if(f.id==="addrep"){
+    if(DEMO&&data.reps.some(u=>u.id===v.user.trim().toLowerCase())) return alert("اسم المستخدم مستخدم");
+    return run(store.addRep(v.name.trim(),v.user,v.pass,v.role).then(()=>f.reset()));
+  }
+  const amount=toFils(v.amount);
+  if(!(amount>0)||!v.customer.trim()) return alert("تأكد من اسم العميل والمبلغ");
+  run(store.add({repId:me.id,repName:me.name,customer:v.customer.trim(),amount,note:v.note.trim(),date:today(),status:"pending",received:0,receivedDate:"",cashierName:"",confirmedDate:""}));
+  f.reset();
+});
+DEMO?start(null):store.onUser(start);
+</script>
+</body>
+</html>
