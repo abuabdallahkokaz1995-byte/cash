@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>أرشيف الفواتير والقيود</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"Segoe UI",Tahoma,sans-serif;background:#f3f5f4;color:#16211d;font-size:16px}
+header{background:#0f5c46;color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+header b{font-size:18px}
+main{max-width:760px;margin:auto;padding:12px 16px 60px}
+.card{background:#fff;border:1px solid #dde4e1;border-radius:12px;padding:12px;margin-bottom:12px}
+input,button,select{font:inherit;border-radius:8px;border:1px solid #c5d0cb;padding:10px;background:#fff;color:inherit}
+input,select{width:100%}
+button{cursor:pointer}
+.primary{background:#0f5c46;color:#fff;border-color:#0f5c46}
+header button{color:#0f5c46}
+.danger{color:#a32020}
+label{display:block;margin:8px 0 4px;font-size:14px;color:#52615b}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+nav{display:flex;gap:6px;margin-bottom:12px}
+nav button{flex:1}
+.muted{color:#6b7a74;font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-top:8px}
+.tile{border:1px solid #dde4e1;border-radius:10px;padding:6px;text-align:center;cursor:pointer;background:#fafcfb}
+.tile img{width:100%;height:110px;object-fit:cover;border-radius:6px;background:#eee}
+.tile b{display:block;margin-top:4px;word-break:break-all}
+.demo{background:#fff3cd;padding:8px 16px;font-size:14px;text-align:center}
+#ov{position:fixed;inset:0;background:#000d;display:none;flex-direction:column;z-index:9}
+#ov .bar{display:flex;gap:8px;padding:10px;justify-content:space-between;flex-wrap:wrap;color:#fff}
+#ov .pic{flex:1;overflow:auto;text-align:center}
+#ov img{max-width:100%}
+.zoom img{max-width:none!important;width:200%}
+#busy{position:fixed;inset:0;background:#fffc;display:none;align-items:center;justify-content:center;z-index:10;font-size:18px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="ov"><div class="bar"><span id="ovt"></span><span><button id="ovz">تكبير</button> <a id="ovd"><button>تنزيل</button></a> <button id="ovx" class="danger">حذف</button> <button id="ovc">إغلاق</button></span></div><div class="pic" id="ovp"></div></div>
+<div id="busy">جارٍ الحفظ...</div>
+<script type="module">
+/* نفس إعدادات مشروع cash */
+const firebaseConfig = {
+  apiKey: "AIzaSyD18Ht0l0VZi4J5VO4Gjd18ks7LiFqHoY4",
+  authDomain: "cash-4b760.firebaseapp.com",
+  projectId: "cash-4b760",
+  appId: "1:746805724449:web:bf44cdb13433e806456a60"
+};
+const DEMO = !firebaseConfig.apiKey;
+const $ = s => document.querySelector(s);
+const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const today = () => new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Amman"}).format(new Date());
+const shift = (d,n) => { const t=new Date(d+"T12:00:00Z"); t.setUTCDate(t.getUTCDate()+n); return t.toISOString().slice(0,10); };
+const natural = (a,b) => String(a.number).localeCompare(String(b.number),"en",{numeric:true}) || a.createdAt-b.createdAt;
+const PARTS = {stamped:"فاتورة مختومة",qaid:"القيد",moazez:"المعزز"};
+
+/* ---------- البيانات ---------- */
+let store;
+if (DEMO) {
+  const F=[],B={};
+  store={
+    watch(kind,date,cb){const f=()=>cb(F.filter(x=>x.kind===kind&&x.date===date));store._f=f;f();return()=>{}},
+    async search(kind,number){return F.filter(x=>x.kind===kind&&x.number===number)},
+    async add(meta,data){F.push({...meta,id:crypto.randomUUID()});B[F.at(-1).id]=data;store._f&&store._f()},
+    async blob(id){return B[id]},
+    async remove(id){const i=F.findIndex(x=>x.id===id);F.splice(i,1);delete B[id];store._f&&store._f()},
+    onUser(cb){cb({name:"المدير",role:"admin"})}, logout(){}
+  };
+} else {
+  const V="https://www.gstatic.com/firebasejs/10.12.2/";
+  const [A,au,fs]=await Promise.all([import(V+"firebase-app.js"),import(V+"firebase-auth.js"),import(V+"firebase-firestore.js")]);
+  const app=A.initializeApp(firebaseConfig,"archive"), auth=au.getAuth(app), db=fs.getFirestore(app);
+  const q=(kind,w)=>fs.query(fs.collection(db,"files"),fs.where("kind","==",kind),...Object.entries(w).map(([k,v])=>fs.where(k,"==",v)));
+  store={
+    watch:(kind,date,cb)=>fs.onSnapshot(q(kind,{date}),s=>cb(s.docs.map(d=>({...d.data(),id:d.id}))),e=>alert("تعذّر تحميل البيانات: "+e.code)),
+    search:async(kind,number)=>(await fs.getDocs(q(kind,{number}))).docs.map(d=>({...d.data(),id:d.id})),
+    add:async(meta,data)=>{
+      const ref=fs.doc(fs.collection(db,"files")), b=fs.writeBatch(db);
+      b.set(ref,meta); b.set(fs.doc(db,"blobs",ref.id),{data}); await b.commit();
+    },
+    blob:async id=>(await fs.getDoc(fs.doc(db,"blobs",id))).data()?.data,
+    remove:id=>{const b=fs.writeBatch(db);b.delete(fs.doc(db,"files",id));b.delete(fs.doc(db,"blobs",id));return b.commit()},
+    login:(u,p)=>au.signInWithEmailAndPassword(auth,u.trim().toLowerCase()+"@cash.local",p),
+    logout:()=>au.signOut(auth),
+    onUser:cb=>au.onAuthStateChanged(auth,async x=>{
+      if(!x) return cb(null);
+      try{
+        const s=await fs.getDoc(fs.doc(db,"users",x.uid));
+        if(!s.exists()||s.data().role!=="admin"){alert("هذه الصفحة للمدير المالي فقط");return au.signOut(auth)}
+        cb({id:x.uid,...s.data()});
+      }catch(e){alert("تعذّر الدخول: "+e.code);au.signOut(auth)}
+    })
+  };
+}
+
+/* ---------- معالجة الملفات ---------- */
+const MAX = 850000; // حد Firestore للمستند 1MB
+async function canvasOf(src,w,h,max){
+  const k=Math.min(1,max/Math.max(w,h)), c=document.createElement("canvas");
+  c.width=Math.round(w*k); c.height=Math.round(h*k);
+  const x=c.getContext("2d"); x.fillStyle="#fff"; x.fillRect(0,0,c.width,c.height); x.drawImage(src,0,0,c.width,c.height);
+  return c;
+}
+function pack(canvas){
+  for(let q=.75;q>=.3;q-=.1){const d=canvas.toDataURL("image/jpeg",q); if(d.length<MAX) return d;}
+  throw new Error("الصورة كبيرة جداً");
+}
+async function fromImage(file){
+  const bmp=await createImageBitmap(file,{imageOrientation:"from-image"});
+  let big=await canvasOf(bmp,bmp.width,bmp.height,1800), data;
+  try{data=pack(big)}catch{big=await canvasOf(big,big.width,big.height,1200);data=pack(big)}
+  const th=pack(await canvasOf(big,big.width,big.height,240));
+  return [{data,thumb:th}];
+}
+let pdfjs;
+async function loadPdf(){
+  if(pdfjs) return pdfjs;
+  const base="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
+  await new Promise((ok,no)=>{const s=document.createElement("script");s.src=base+"pdf.min.js";s.onload=ok;s.onerror=()=>no(new Error("تعذّر تحميل قارئ PDF"));document.head.append(s)});
+  const w=await (await fetch(base+"pdf.worker.min.js")).text();
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc=URL.createObjectURL(new Blob([w],{type:"text/javascript"}));
+  return pdfjs=window.pdfjsLib;
+}
+async function fromPdf(file){
+  const lib=await loadPdf(), pdf=await lib.getDocument({data:await file.arrayBuffer()}).promise, out=[];
+  if(pdf.numPages>30) throw new Error("ملف PDF أكثر من 30 صفحة");
+  for(let i=1;i<=pdf.numPages;i++){
+    const page=await pdf.getPage(i), v0=page.getViewport({scale:1}), sc=1700/Math.max(v0.width,v0.height);
+    const v=page.getViewport({scale:sc}), c=document.createElement("canvas"); c.width=v.width; c.height=v.height;
+    const x=c.getContext("2d"); x.fillStyle="#fff"; x.fillRect(0,0,c.width,c.height);
+    await page.render({canvasContext:x,viewport:v}).promise;
+    out.push({data:pack(c),thumb:pack(await canvasOf(c,c.width,c.height,240))});
+  }
+  return out;
+}
+const convert = f => /pdf$/i.test(f.type)||/\.pdf$/i.test(f.name) ? fromPdf(f) : fromImage(f);
+
+/* ---------- الواجهة ---------- */
+let me=null, tab="invoice", day=today(), rows=[], unwatch=()=>{}, found=null, viewing=null;
+const busy=v=>$("#busy").style.display=v?"flex":"none";
+const run=async p=>{try{await p}catch(e){alert("لم تتم العملية: "+(e.code||e.message))}};
+
+function start(u){
+  me=u; unwatch(); if(!u) return login(); shell(); listen();
+}
+function listen(){ unwatch(); found=null; unwatch=store.watch(tab,day,r=>{rows=r;draw()}); }
+function login(){
+  $("#app").innerHTML=`<main><form class="card" id="login"><h2>أرشيف الفواتير والقيود</h2>
+    <label>اسم المستخدم</label><input name="user" required dir="ltr" value="admin">
+    <label>كلمة السر</label><input name="pass" type="password" required dir="ltr">
+    <p><button class="primary" style="width:100%">دخول</button></p></form></main>`;
+}
+function shell(){
+  const inv=tab==="invoice";
+  $("#app").innerHTML=(DEMO?`<div class="demo">وضع التجربة</div>`:"")+
+  `<header><b>${inv?"الفواتير المختومة":"القيود والمعزز"}</b><button id="out">خروج</button></header>
+  <main><nav><button data-tab="invoice" class="${inv?"primary":""}">الفواتير المختومة</button><button data-tab="entry" class="${inv?"":"primary"}">القيود والمعزز</button></nav>
+  <form class="card" id="add">
+    <label>${inv?"رقم الفاتورة":"رقم القيد"}</label><input name="number" required autocomplete="off" inputmode="numeric" dir="ltr">
+    ${inv?`<label>العميل / المندوب (اختياري)</label><input name="note" maxlength="100" autocomplete="off">`
+        :`<label>المرفق</label><select name="part"><option value="qaid">القيد</option><option value="moazez">المعزز</option></select>
+          <label>ملاحظة (اختياري)</label><input name="note" maxlength="100" autocomplete="off">`}
+    <label>الملفات: صور أو PDF (يمكن اختيار أكثر من ملف أو التصوير بالكاميرا)</label>
+    <input type="file" name="files" accept="image/*,application/pdf" multiple required>
+    <p class="muted">التاريخ: ${day}</p>
+    <p><button class="primary" style="width:100%">حفظ في الأرشيف</button></p></form>
+  <div class="card"><div class="row"><button id="prev">اليوم السابق ◀</button><input type="date" id="day" value="${day}" style="width:auto;flex:1"><button id="next">▶ اليوم التالي</button></div>
+    <label>بحث برقم ${inv?"الفاتورة":"القيد"} في كل الأيام</label><div class="row" style="flex-wrap:nowrap"><input id="q" dir="ltr" inputmode="numeric" autocomplete="off"><button id="go">بحث</button></div></div>
+  <div id="list"></div></main>`;
+}
+function tiles(list){
+  const inv=tab==="invoice";
+  return `<div class="grid">${[...list].sort(natural).map(f=>`<div class="tile" data-view="${f.id}"><img src="${f.thumb}" alt=""><b>${esc(f.number)}</b>
+    <span class="muted">${inv?esc(f.note):PARTS[f.part]+(f.note?" · "+esc(f.note):"")}${found?"<br>"+f.date:""}</span></div>`).join("")}</div>`;
+}
+function draw(){
+  const box=$("#list"); if(!box) return;
+  const list=found||rows;
+  const nums=new Set(list.map(f=>f.number)).size;
+  box.innerHTML=`<div class="card"><b>${found?`نتائج البحث (${list.length})`:`${day} — ${nums} ${tab==="invoice"?"فاتورة":"قيد"} (${list.length} ملف)`}</b>
+    ${found?`<button id="clear" style="margin-inline-start:8px">إلغاء البحث</button>`:""}
+    ${list.length?tiles(list):`<p class="muted">لا يوجد شيء ${found?"بهذا الرقم":"في هذا اليوم"}</p>`}</div>`;
+}
+async function open(id){
+  const f=(found||rows).find(x=>x.id===id); if(!f) return;
+  viewing=f; busy(true);
+  try{
+    const data=await store.blob(id); if(!data) throw new Error("الملف غير موجود");
+    $("#ovt").textContent=`${f.date} · ${tab==="invoice"?"فاتورة":PARTS[f.part]} ${f.number}`;
+    $("#ovp").classList.remove("zoom"); $("#ovp").innerHTML=`<img src="${data}">`;
+    $("#ovd").href=data; $("#ovd").download=`${f.date}-${f.number}.jpg`;
+    $("#ov").style.display="flex";
+  }catch(e){alert("تعذّر فتح الملف: "+(e.code||e.message))} finally{busy(false)}
+}
+async function save(form){
+  const v=Object.fromEntries(new FormData(form)), files=[...form.files.files];
+  const number=v.number.trim(); if(!number||!files.length) return;
+  busy(true);
+  try{
+    let n=0;
+    for(const f of files){
+      for(const p of await convert(f)){
+        await store.add({kind:tab,date:day,number,part:tab==="invoice"?"stamped":v.part,note:(v.note||"").trim(),thumb:p.thumb,createdAt:Date.now()+n++},p.data);
+      }
+    }
+    form.reset();
+  }catch(e){alert("لم يتم الحفظ: "+(e.code||e.message))} finally{busy(false)}
+}
+addEventListener("click",async e=>{
+  const b=e.target.closest("button,.tile"); if(!b) return;
+  if(b.dataset.view) return open(b.dataset.view);
+  if(b.dataset.tab){tab=b.dataset.tab;shell();return listen()}
+  if(b.id==="out") return run(store.logout()), DEMO&&start(null);
+  if(b.id==="prev"||b.id==="next"){day=shift(day,b.id==="prev"?-1:1);shell();return listen()}
+  if(b.id==="go"){
+    const n=$("#q").value.trim(); if(!n) return;
+    try{found=await store.search(tab,n);draw()}catch(err){alert("تعذّر البحث: "+(err.code||err.message))} return;
+  }
+  if(b.id==="clear"){found=null;return draw()}
+  if(b.id==="ovc") return $("#ov").style.display="none";
+  if(b.id==="ovz") return $("#ovp").classList.toggle("zoom");
+  if(b.id==="ovx"){
+    if(!confirm("حذف هذا الملف نهائياً؟")) return;
+    const id=viewing.id; $("#ov").style.display="none";
+    await run(store.remove(id)); if(found) found=found.filter(x=>x.id!==id); draw();
+  }
+});
+addEventListener("change",e=>{ if(e.target.id==="day"&&e.target.value){day=e.target.value;shell();listen()} });
+addEventListener("keydown",e=>{ if(e.key==="Enter"&&e.target.id==="q"){e.preventDefault();$("#go").click()} });
+addEventListener("submit",e=>{
+  e.preventDefault(); const f=e.target;
+  if(f.id==="login"){const v=Object.fromEntries(new FormData(f));return run(store.login(v.user,v.pass))}
+  if(f.id==="add") save(f);
+});
+store.onUser(start);
+</script>
+</body>
+</html>
